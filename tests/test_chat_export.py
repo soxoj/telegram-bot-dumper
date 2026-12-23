@@ -48,7 +48,12 @@ def test_download_entire_bot_dump(viewer, tmp_path):
     (chat1 / "avatar.jpg").write_bytes(b"chat photo")
     (chat2 / "11111_history.txt").write_text(history2, encoding="utf-8", newline="\n")
     (bot_dir / "bot.json").write_text('{"token": "synthetic"}', encoding="utf-8", newline="\n")
+    (bot_dir / "12345.session").write_bytes(b"synthetic auth key")
+    (bot_dir / "12345.session-journal").write_bytes(b"synthetic auth key")
     (bot_dir / "avatar.jpg").write_bytes(b"bot avatar")
+    # same names, but sent to the bot as attachments: part of the dump
+    (chat1 / "media" / "stolen.session").write_bytes(b"attachment")
+    (chat1 / "media" / "bot.json").write_bytes(b"attachment")
 
     with urlopen(viewer + "/api/export?bot=12345") as response:
         body = response.read()
@@ -57,13 +62,13 @@ def test_download_entire_bot_dump(viewer, tmp_path):
         assert int(response.headers["Content-Length"]) == len(body)
     with zipfile.ZipFile(io.BytesIO(body)) as archive:
         assert set(archive.namelist()) == {
-            "12345/", "12345/bot.json", "12345/avatar.jpg",
+            "12345/", "12345/avatar.jpg",
             "12345/67890/", "12345/67890/media/", "12345/67890/photos/",
             "12345/67890/67890_history.txt", "12345/67890/media/sample.bin",
+            "12345/67890/media/stolen.session", "12345/67890/media/bot.json",
             "12345/67890/avatar.jpg",
             "12345/11111/", "12345/11111/11111_history.txt",
         }
-        assert archive.read("12345/bot.json").decode("utf-8") == '{"token": "synthetic"}'
         assert archive.read("12345/67890/67890_history.txt").decode("utf-8") == history1
         assert archive.read("12345/67890/media/sample.bin") == b"synthetic media"
         assert archive.read("12345/11111/11111_history.txt").decode("utf-8") == history2

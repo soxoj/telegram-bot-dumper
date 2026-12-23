@@ -288,7 +288,8 @@ def safe_path(bot_id, rel):
 
 
 def _zip_folder(source, prefix):
-    body = io.BytesIO()
+    """Zip a folder in memory, leaving out the bot token and session kept at its top level."""
+    body = io.BytesIO()  # ponytail: whole zip in RAM, write to a temp file if dumps outgrow it
     with zipfile.ZipFile(body, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
         for root, directories, files in os.walk(source, followlinks=False):
             directories[:] = sorted(
@@ -298,6 +299,9 @@ def _zip_folder(source, prefix):
             arc_dir = prefix if relative == '.' else os.path.join(prefix, relative)
             archive.write(root, arc_dir)
             for name in sorted(files):
+                # deeper down these names are files people sent to the bot, keep them
+                if relative == '.' and is_private(name):
+                    continue
                 full = os.path.join(root, name)
                 if not os.path.islink(full) and os.path.isfile(full):
                     archive.write(full, os.path.join(arc_dir, name))
