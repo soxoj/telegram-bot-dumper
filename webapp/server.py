@@ -44,6 +44,8 @@ _new_dump_lock = threading.Lock()
 # [id] [from_id][optional to:/from:/group:] ... [date] text...   (greedy middle backtracks to release the date bracket)
 MSG_RE = re.compile(r'^\[(\d+)\]((?:\[[^\]]*\])*)\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}[^\]]*)\]\s?(.*)$')
 MEDIA_RE = re.compile(r'^(?:Photo|Document|Photo of chat was changed): media/(.+)$')
+BUTTONS_RE = re.compile(r'^Buttons: \[(.+)\]$')
+BUTTON_LINK_RE = re.compile(r'^(.*) → (?:[A-Za-z][A-Za-z0-9+.-]*://|tg:).*$')  # Telegram also takes tg:user?id=1
 URL_RE = re.compile(r'https?://[^\s<>"\']+')
 USER_FIELDS = ('id', 'title', 'first_name', 'last_name', 'username', 'bot', 'premium', 'verified', 'scam', 'fake', 'phone')
 
@@ -51,6 +53,18 @@ USER_FIELDS = ('id', 'title', 'first_name', 'last_name', 'username', 'bot', 'pre
 def _ids(middle):
     return [x[5:] if x.startswith(('from:', 'to:')) else (x[6:] if x.startswith('group:') else x)
             for x in re.findall(r'\[([^\]]*)\]', middle)]
+
+
+def split_buttons(items):
+    """'Menu] [[RU] [EN]' -> ['Menu', '[RU] [EN]']: brackets that pair up inside a label stay in it."""
+    parts = items.split('] [')
+    out = []
+    for part in parts:
+        if out and out[-1].count('[') > out[-1].count(']'):
+            out[-1] += '] [' + part
+        else:
+            out.append(part)
+    return parts if out[-1].count('[') > out[-1].count(']') else out
 
 
 def parse_lines(text, bot_id):
@@ -72,7 +86,11 @@ def parse_lines(text, bot_id):
         msgs.append(cur)
     for msg in msgs:
         media, caption = [], []
-        for ln in msg.pop('_lines'):
+        lines = msg.pop('_lines')
+        # dumper.py writes the keyboard last; the same words higher up are message text
+        bm = BUTTONS_RE.match(next((ln.strip() for ln in reversed(lines) if ln.strip()), ''))
+        msg['buttons'] = split_buttons(bm.group(1)) if bm else []
+        for ln in lines:
             mm = MEDIA_RE.match(ln.strip())
             (media.append(mm.group(1)) if mm else caption.append(ln))
         msg['media'] = media
@@ -212,6 +230,38 @@ def links_csv(bot_id):
     writer.writerow(['link', 'sender_id'])
     writer.writerows(iter_links(bot_id))
     return out.getvalue()
+
+
+def buttons_report(bot_id):
+    """Plain-text report of every keyboard in a bot dump: a summary per label, then unique messages."""
+    labels = {}    # label -> [messages, set of chats]
+    uniques = {}   # (text, set of buttons) -> [messages, set of chats, buttons in order]
+    root = os.path.join(DUMP_ROOT, bot_id)
+    names = sorted(os.listdir(root)) if os.path.isdir(root) else []
+    for name in names:
+        hist = os.path.join(root, name, f'{name}_history.txt')
+        if not os.path.isfile(hist):
+            continue
+        for msg in parse_history(hist, bot_id):
+            if not msg['buttons']:
+                continue
+            body = msg['text'].rpartition('\n')[0].rstrip()  # the buttons are the last line
+            rows = [labels.setdefault(label, [0, set()])
+                    for label in {BUTTON_LINK_RE.sub(r'\1', b).strip() or '(empty)' for b in msg['buttons']}]
+            rows.append(uniques.setdefault((body, frozenset(msg['buttons'])), [0, set(), msg['buttons']]))
+            for row in rows:
+                row[0] += 1
+                row[1].add(name)
+    if not uniques:
+        return f'No buttons found in the dump of bot {bot_id}.\n'
+    out = [f'Buttons report for bot {bot_id}', '', f'== Buttons: {len(labels)} ==', '', 'Messages  Chats  Button']
+    for label, (count, chats) in sorted(labels.items(), key=lambda kv: (-kv[1][0], kv[0])):
+        out.append(f'{count:8}  {len(chats):5}  {label}')
+    out += ['', f'== Unique messages with buttons: {len(uniques)} ==', '']
+    for (body, _), (count, chats, buttons) in sorted(uniques.items(), key=lambda kv: -kv[1][0]):
+        out += [f'--- messages: {count}, chats: {len(chats)}', body or '(no text)',
+                'Buttons: ' + ' '.join(f'[{b}]' for b in buttons), '']
+    return '\n'.join(out)
 
 
 def new_dump(token, bot_id):
@@ -515,10 +565,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _csv(self, text, filename):
+    def _csv(self, text, filename, content_type='text/csv'):
         body = text.encode('utf-8')
         self.send_response(200)
-        self.send_header('Content-Type', 'text/csv; charset=utf-8')
+        self.send_header('Content-Type', f'{content_type}; charset=utf-8')
         self.send_header('Content-Disposition', f'attachment; filename="{filename}"')
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
@@ -557,6 +607,12 @@ class Handler(BaseHTTPRequestHandler):
             if not bot_id.isdigit():
                 return self._json({'error': 'bad params'}, 400)
             return self._csv(links_csv(bot_id), f'links_{bot_id}.csv')
+        if u.path == '/api/buttons-report':
+            q = parse_qs(u.query)
+            bot_id = q.get('bot', [''])[0]
+            if not re.fullmatch(r'[0-9]+', bot_id):
+                return self._json({'error': 'bad params'}, 400)
+            return self._csv(buttons_report(bot_id), f'buttons_{bot_id}.txt', 'text/plain')
         if u.path == '/api/export':
             q = parse_qs(u.query, keep_blank_values=True)
             bot_id = q.get('bot', [''])[0]

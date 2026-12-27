@@ -27,10 +27,10 @@
   #err{color:#e53935;margin-top:12px;min-height:18px;font-size:13px}
   /* sidebar */
   #side{width:360px;min-width:360px;background:var(--panel);border-right:1px solid var(--border);display:flex;flex-direction:column}
-  #side header{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--border)}
+  #side header{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--border)}
   #side header .title{font-weight:600}
   #side header .sub{color:var(--muted);font-size:12px}
-  #side header .grow{flex:1;min-width:0}
+  #side header .grow{flex:1 0 calc(100% - 60px);min-width:0}  /* the export buttons go on their own row */
   .iconbtn{border:1px solid var(--border);background:#fff;color:var(--blue);border-radius:9px;padding:7px 10px;
     font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}
   .iconbtn:hover{background:var(--hover)}
@@ -139,6 +139,7 @@
       <div class="grow"><div class="title" id="botname"></div>
         <div class="sub"><span id="botsub"></span><span id="livebadge" class="live"></span></div></div>
       <button id="export-all" class="iconbtn" type="button" title="Download entire dump as a ZIP">Download all</button>
+      <button id="export-buttons" class="iconbtn" type="button" title="Download a report of the bot's buttons as text">Buttons report</button>
       <button id="export-links" class="iconbtn" type="button" title="Download all links as CSV">Export links</button>
     </header>
     <div id="searchbar"><input id="q" type="search" placeholder="Search messages" autocomplete="off" spellcheck="false"></div>
@@ -366,6 +367,10 @@ function exportLinks(){
   if(!BOT) return;
   download('/api/links.csv?bot='+encodeURIComponent(BOT.botId));
 }
+function exportButtons(){
+  if(!BOT) return;
+  download('/api/buttons-report?bot='+encodeURIComponent(BOT.botId));
+}
 function exportAll(){
   if(!BOT) return;
   download('/api/export?bot='+encodeURIComponent(BOT.botId));
@@ -490,6 +495,7 @@ document.addEventListener('keydown',e=>{
 $('#lb').addEventListener('click',()=>{ $('#lb').style.display='none'; });
 $('#back').addEventListener('click',()=>$('#app').classList.remove('chat'));
 $('#export-links').addEventListener('click',exportLinks);
+$('#export-buttons').addEventListener('click',exportButtons);
 $('#export-all').addEventListener('click',exportAll);
 $('#export-chat').addEventListener('click',exportChat);
 $('#go').addEventListener('click',doLogin);
