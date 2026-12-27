@@ -1,12 +1,14 @@
 """Unit tests for new logic added to dumper.py."""
 import csv
 import json
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
 import dumper
+from telethon.tl.types import Channel, ChatPhotoEmpty, User, UserStatusOffline
 from telethon.tl.types import (
     ReplyInlineMarkup, ReplyKeyboardMarkup, ReplyKeyboardHide, KeyboardButtonRow,
     KeyboardButton, KeyboardInlineButton, KeyboardInlineButtonRow,
@@ -913,3 +915,19 @@ async def test_process_message_without_buttons_is_untouched(monkeypatch, capsys)
     out = capsys.readouterr().out
     assert "Buttons:" not in out
     assert "[5][42][2026-04-01] Choose:" in out
+
+
+# ---------- entities carry datetimes ----------
+
+@pytest.mark.asyncio
+async def test_entities_with_dates_are_saved_as_json(tmp_path):
+    now = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    bot = FakeBot()
+    bot.entity = Channel(id=777, title="g", photo=ChatPhotoEmpty(), date=now)
+    await dumper.discover_chat(bot, PeerChannel(channel_id=777), "777")
+    dumper.save_user_info(User(id=3, status=UserStatusOffline(was_online=now)))
+
+    chat = json.loads((tmp_path / "777" / "777.json").read_text())
+    user = json.loads((tmp_path / "3" / "3.json").read_text())
+    assert chat["date"] == str(now)
+    assert user["status"]["was_online"] == str(now)
