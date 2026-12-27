@@ -119,7 +119,7 @@ def save_user_info(user):
     user_media_dir = os.path.join(base_path, user_id, 'media')
     if not os.path.exists(user_media_dir):
         os.mkdir(user_media_dir)
-    json.dump(user.to_dict(), open(os.path.join(user_dir, f'{user_id}.json'), 'w'))
+    json.dump(user.to_dict(), open(os.path.join(user_dir, f'{user_id}.json'), 'w'), default=str)
 
 
 async def safe_api_request(coroutine, comment):
@@ -537,7 +537,7 @@ async def discover_chat(bot, peer, chat_id):
     if not os.path.exists(chat_dir):
         os.mkdir(chat_dir)
     with open(os.path.join(chat_dir, f'{chat_id}.json'), 'w') as f:
-        json.dump(entity.to_dict(), f)
+        json.dump(entity.to_dict(), f, default=str)
     print(f'NEW CHAT DISCOVERED: {chat_id} {chat_display_name(entity)}')
     await save_chat_photo(bot, entity)
 
