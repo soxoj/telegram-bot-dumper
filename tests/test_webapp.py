@@ -224,3 +224,154 @@ def test_allow_new_dumps_refuses_a_public_host_without_allow_public(tmp_path):
     env.pop('ALLOW_PUBLIC', None)
     r = subprocess.run([sys.executable, SERVER, str(tmp_path)], env=env, capture_output=True, text=True, timeout=30)
     assert r.returncode != 0 and '--allow-public' in r.stderr
+
+
+def _buttons_dump(tmp_path, chats):
+    """chats: {chat_id: history text}. Returns the server module pointed at the dump."""
+    server = _load()
+    for chat_id, text in chats.items():
+        d = tmp_path / '12345' / chat_id
+        d.mkdir(parents=True)
+        (d / f'{chat_id}_history.txt').write_text(text, encoding='utf-8')
+    server.DUMP_ROOT = str(tmp_path)
+    return server
+
+
+def _summary(server):
+    """The rows of the report's button table, with single spaces."""
+    table = server.buttons_report('12345').split('Messages  Chats  Button\n')[1].split('\n\n')[0]
+    return [' '.join(row.split()) for row in table.splitlines()]
+
+
+def test_buttons_are_parsed_from_the_last_line_only():
+    server = _load()
+    msgs = server.parse_lines(
+        '[1][67890][2026-01-01 12:00:00] Choose:\n'
+        'Buttons: [Menu] [Help] [🔎 Search] [Website → https://example.com]\n'
+        '[2][67890][2026-01-01 12:01:00] Buttons: [Go]\n'
+        '[3][67890][2026-01-01 12:02:00] Pick:\n'
+        'Buttons: [[1] Yes] [No]\n'
+        '[4][67890][2026-01-01 12:03:00] typed this:\n'
+        'Buttons: [Fake]\n'
+        'and went on\n'
+        '[5][67890][2026-01-01 12:04:00] plain\n', 12345)
+    assert msgs[0]['buttons'] == ['Menu', 'Help', '🔎 Search', 'Website → https://example.com']
+    assert msgs[1]['buttons'] == ['Go']
+    assert msgs[2]['buttons'] == ['[1] Yes', 'No']
+    assert msgs[3]['buttons'] == [] and msgs[4]['buttons'] == []
+
+
+def test_buttons_do_not_change_text_or_links(tmp_path):
+    server = _buttons_dump(tmp_path, {'67890': (
+        '[1][67890][2026-01-01 12:00:00] Choose:\n'
+        'Buttons: [Site → https://example.com/x]\n')})
+    msg = server.parse_lines(
+        '[1][67890][2026-01-01 12:00:00] Choose:\nButtons: [Site → https://example.com/x]\n', 12345)[0]
+    assert msg['text'] == 'Choose:\nButtons: [Site → https://example.com/x]'
+    assert server.links_csv('12345').splitlines()[1:] == ['https://example.com/x,67890']
+
+
+def test_buttons_report_counts_messages_and_chats(tmp_path):
+    three = ''.join(f'[{i}][1][2026-01-01 12:00:0{i}] Menu\nButtons: [Menu] [Menu] [Help]\n' for i in range(1, 4))
+    server = _buttons_dump(tmp_path, {
+        '1': three,
+        '2': '[1][2][2026-01-01 12:00:00] Menu\nButtons: [Menu]\n'
+             '[2][2][2026-01-01 12:00:01] Other\nButtons: [Menu] [Help]\n'})
+    # 'Menu' twice in one message counts once for it; most used first
+    assert _summary(server) == ['5 2 Menu', '4 2 Help']
+
+
+def test_buttons_report_unique_messages(tmp_path):
+    server = _buttons_dump(tmp_path, {
+        '1': '[1][1][2026-01-01 12:00:00] Menu\nButtons: [A] [B]\n'
+             '[2][1][2026-01-01 12:00:01] Hi\nButtons: [A]\n'
+             '[3][1][2026-01-01 12:00:02] Menu\nButtons: [B] [A]\n'
+             '[4][1][2026-01-01 12:00:03] Menu\nButtons: [A] [C]\n'
+             '[5][1][2026-01-01 12:00:04] Buttons: [A]\n',
+        '2': '[1][2][2026-01-01 12:00:00] Menu\nButtons: [A] [B]\n'})
+    text = server.buttons_report('12345')
+    # most sent first, equal counts in order of appearance
+    assert text.split('messages with buttons: ')[1] == (
+        '4 ==\n\n'
+        '--- messages: 3, chats: 2\nMenu\nButtons: [A] [B]\n\n'
+        '--- messages: 1, chats: 1\nHi\nButtons: [A]\n\n'
+        '--- messages: 1, chats: 1\nMenu\nButtons: [A] [C]\n\n'
+        '--- messages: 1, chats: 1\n(no text)\nButtons: [A]\n')
+
+
+def test_buttons_report_one_label_with_different_links_is_one_row(tmp_path):
+    server = _buttons_dump(tmp_path, {'1':
+        '[1][1][2026-01-01 12:00:00] a\nButtons: [Open → https://x.example/1]\n'
+        '[2][1][2026-01-01 12:00:01] a\nButtons: [Open → tg://resolve?domain=x]\n'
+        '[3][1][2026-01-01 12:00:02] a\nButtons: [Open → tg:user?id=1]\n'
+        '[4][1][2026-01-01 12:00:03] a\nButtons: [Open → https://x.example/?text=Join our bot]\n'
+        '[5][1][2026-01-01 12:00:04] a\nButtons: [A → B]\n'})
+    assert _summary(server) == ['4 1 Open', '1 1 A → B']
+    assert server.buttons_report('12345').count('---') == 5   # links make the messages differ
+
+
+def test_buttons_with_brackets_or_no_label(tmp_path):
+    server = _buttons_dump(tmp_path, {'1':
+        '[1][1][2026-01-01 12:00:00] a\nButtons: [[RU] [EN]] [Back]\n'
+        '[2][1][2026-01-01 12:00:01] b\nButtons: [:[] [Back]\n'
+        '[3][1][2026-01-01 12:00:02] c\nButtons: [ ] [ → https://x.example]\n'
+        '[4][1][2026-01-01 12:00:03] typed\nButtons: []\n'})
+    assert _summary(server) == ['2 1 Back', '1 1 (empty)', '1 1 :[', '1 1 [RU] [EN]']
+
+
+def test_buttons_report_reads_what_the_dumper_writes(tmp_path):
+    from types import SimpleNamespace as NS
+    from dumper import format_buttons
+    line = format_buttons(NS(rows=[NS(buttons=[NS(text='🔎 Search', url=None), NS(text='Site', url='https://x.example')]),
+                                   NS(buttons=[NS(text='Help', url=None)])]))
+    server = _buttons_dump(tmp_path, {'1': f'[1][1][2026-01-01 12:00:00] Photo: media/1.jpg\nline 1\nline 2\n{line}\n'})
+    report = server.buttons_report('12345')
+    assert _summary(server) == ['1 1 Help', '1 1 Site', '1 1 🔎 Search']
+    assert '\nline 1\nline 2\nButtons: [🔎 Search] [Site → https://x.example] [Help]\n' in report
+
+
+def test_buttons_report_without_buttons(tmp_path):
+    server = _buttons_dump(tmp_path, {'1': '[1][1][2026-01-01 12:00:00] hello\n'})
+    text = server.buttons_report('12345')
+    assert text.count('\n') == 1 and 'No buttons' in text
+
+
+def test_buttons_report_over_http_needs_login_and_keeps_emoji(tmp_path):
+    import json
+    import threading
+    import urllib.error
+    import urllib.request
+
+    server = _buttons_dump(tmp_path, {'67890': '[1][67890][2026-01-01 12:00:00] hi\nButtons: [🔎 Поиск]\n'})
+    (tmp_path / '12345' / 'bot.json').write_text(json.dumps({'token': '12345:s'}), encoding='utf-8')
+    httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f'http://127.0.0.1:{httpd.server_port}'
+
+    def call(path, body=None, cookie=None):
+        req = urllib.request.Request(base + path, data=None if body is None else json.dumps(body).encode(),
+                                     headers={'Cookie': cookie} if cookie else {})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, r.read(), r.headers
+        except urllib.error.HTTPError as e:
+            return e.code, e.read(), e.headers
+
+    try:
+        assert call('/api/buttons-report?bot=12345')[0] == 401
+        sid = call('/api/login', {'token': '12345:s'})[2]['Set-Cookie'].split(';')[0]
+        assert call('/api/buttons-report?bot=99999', cookie=sid)[0] == 401
+        assert call('/api/buttons-report?bot=abc', cookie=sid)[0] == 401
+        status, body, headers = call('/api/buttons-report?bot=12345', cookie=sid)
+        assert status == 200
+        assert headers['Content-Type'] == 'text/plain; charset=utf-8'
+        assert 'buttons_12345.txt' in headers['Content-Disposition']
+        assert '🔎 Поиск' in body.decode('utf-8')
+    finally:
+        httpd.shutdown()
+
+
+def test_index_has_the_buttons_report_button():
+    html = Path(SERVER).with_name('index.html').read_text(encoding='utf-8')
+    assert 'id="export-buttons"' in html and "$('#export-buttons').addEventListener('click',exportButtons)" in html
+    assert 'Buttons report</button>' in html and '/api/buttons-report?bot=' in html

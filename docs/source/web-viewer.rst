@@ -22,7 +22,9 @@ From an open chat, **Download chat** saves its history, media, and photos as
 ``dump_<bot_id>_<chat_id>.zip`` (other chats and bot-level files excluded).
 **Download all** saves every chat at once as ``dump_<bot_id>.zip``, without the
 bot token (``bot.json``) and the session file. **Export links** saves every URL
-across the dump with its sender id as a CSV.
+across the dump with its sender id as a CSV. **Buttons report** saves
+``buttons_<bot_id>.txt``: how often each keyboard button appears, and every
+different message that had buttons, listed once.
 
 .. _viewer-quick-start:
 
