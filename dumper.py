@@ -561,29 +561,33 @@ async def discover_user(bot, user_id):
 
 async def get_chat_history(bot, from_id=0, to_id=0, chat_id=None, lookahead=0):
     print(f'Dumping history from {from_id} to {to_id}...')
-    messages = await bot(GetMessagesRequest(range(to_id, from_id)))
-    empty_message_counter = 0
-    history_tail = True  # an all-empty batch; only then do we spend lookahead or stop
-    for m in messages.messages:
-        is_empty = await process_message(bot, m, empty_message_counter)
-        if is_empty:
-            empty_message_counter += 1
-        else:
-            empty_message_counter = 0
-            history_tail = False
+    while True:
+        messages = await bot(GetMessagesRequest(range(to_id, from_id)))
+        empty_message_counter = 0
+        history_tail = True  # an all-empty batch; only then do we spend lookahead or stop
+        for m in messages.messages:
+            is_empty = await process_message(bot, m, empty_message_counter)
+            if is_empty:
+                empty_message_counter += 1
+            else:
+                empty_message_counter = 0
+                history_tail = False
 
-    if empty_message_counter:
-        print(f'Empty messages x{empty_message_counter}')
+        if empty_message_counter:
+            print(f'Empty messages x{empty_message_counter}')
 
-    save_chats_text_history()
-    if not history_tail:
-        return await get_chat_history(bot, from_id+HISTORY_DUMP_STEP, to_id+HISTORY_DUMP_STEP, chat_id, lookahead)
-    else:
-        if lookahead:
-            return await get_chat_history(bot, from_id+HISTORY_DUMP_STEP, to_id+HISTORY_DUMP_STEP, chat_id, lookahead-1)
+        save_chats_text_history()
+        if not history_tail:
+            from_id += HISTORY_DUMP_STEP
+            to_id += HISTORY_DUMP_STEP
         else:
-            print('History was fully dumped.')
-            return None
+            if lookahead:
+                lookahead -= 1
+                from_id += HISTORY_DUMP_STEP
+                to_id += HISTORY_DUMP_STEP
+            else:
+                print('History was fully dumped.')
+                return None
 
 
 async def probe_max_id(bot, max_pow=9):
@@ -610,36 +614,41 @@ async def probe_max_id(bot, max_pow=9):
 
 
 async def get_chat_history_down(bot, from_id, lookahead=0):
-    if from_id <= 1:
-        print('Reached the beginning of history.')
-        return
-    save_last_message_id(from_id)
-    to_id = max(0, from_id - HISTORY_DUMP_STEP)
-    print(f'Requesting message ids {from_id - 1}..{to_id} (batch of {from_id - to_id}, walking down)...')
-    messages = await bot(GetMessagesRequest(range(to_id, from_id)))
-    empty_message_counter = 0
-    found_real = False
-    for m in messages.messages:
-        is_empty = await process_message(bot, m, empty_message_counter)
-        if is_empty:
-            empty_message_counter += 1
-        else:
-            empty_message_counter = 0
-            found_real = True
+    while True:
+        if from_id <= 1:
+            print('Reached the beginning of history.')
+            return
+        save_last_message_id(from_id)
+        to_id = max(0, from_id - HISTORY_DUMP_STEP)
+        print(f'Requesting message ids {from_id - 1}..{to_id} (batch of {from_id - to_id}, walking down)...')
+        messages = await bot(GetMessagesRequest(range(to_id, from_id)))
+        empty_message_counter = 0
+        found_real = False
+        for m in messages.messages:
+            is_empty = await process_message(bot, m, empty_message_counter)
+            if is_empty:
+                empty_message_counter += 1
+            else:
+                empty_message_counter = 0
+                found_real = True
 
-    if empty_message_counter:
-        print(f'Empty messages x{empty_message_counter}')
+        if empty_message_counter:
+            print(f'Empty messages x{empty_message_counter}')
 
-    save_chats_text_history()
-    save_last_message_id(to_id)
-    if to_id <= 1:
-        print('History was fully dumped (down).')
+        save_chats_text_history()
+        save_last_message_id(to_id)
+        if to_id <= 1:
+            print('History was fully dumped (down).')
+            return
+        if found_real:
+            from_id = to_id
+            continue
+        if lookahead:
+            lookahead -= 1
+            from_id = to_id
+            continue
+        print('No more messages within lookahead window. Stopping.')
         return
-    if found_real:
-        return await get_chat_history_down(bot, to_id, lookahead)
-    if lookahead:
-        return await get_chat_history_down(bot, to_id, lookahead - 1)
-    print('No more messages within lookahead window. Stopping.')
 
 
 def save_last_message_id(message_id):
