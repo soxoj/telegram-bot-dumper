@@ -16,6 +16,7 @@ from telethon import TelegramClient, events
 from telethon.tl.functions.messages import GetMessagesRequest
 from telethon.tl.functions.users import GetFullUserRequest
 from telethon.tl.functions.photos import GetUserPhotosRequest
+from telethon.tl.types import PageBlockButtonRow, TextConcat, TextUrl
 from telethon.tl.types import MessageService, MessageEmpty, User
 from telethon.tl.types import PeerUser, PeerChat, PeerChannel
 from telethon.errors.rpcerrorlist import AccessTokenExpiredError, AccessTokenInvalidError, RpcCallFailError
@@ -333,6 +334,29 @@ def describe_service_action(action, from_id=None, reply_to_msg_id=None):
     return str(action)
 
 
+def rich_text(value):
+    """Flatten Telegram rich text while retaining link destinations."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, TextConcat):
+        return ''.join(rich_text(child) for child in value.texts)
+    text = rich_text(value.text) if hasattr(value, 'text') else ''
+    if isinstance(value, TextUrl):
+        return f'{text} ({value.url})' if text else value.url
+    return text
+
+
+def format_rich_message(message):
+    lines = []
+    for block in message.blocks:
+        if isinstance(block, PageBlockButtonRow):
+            text = format_buttons_by_row([block])
+        else:
+            text = rich_text(block)
+        lines.append(text or f'[{type(block).__name__}]')
+    return '\n'.join(lines)
+
+
 def format_buttons(reply_markup):
     """One-line summary of a bot keyboard, or '' if the message has none.
 
@@ -341,11 +365,14 @@ def format_buttons(reply_markup):
     [label], buttons with a url as [label → url]. Labels are kept verbatim
     (emoji included) and callback payloads are not decoded.
     """
-    rows = getattr(reply_markup, 'rows', None) or []
+    return format_buttons_by_row(getattr(reply_markup, 'rows', None) or [])
+
+
+def format_buttons_by_row(rows):
     items = []
     for row in rows:
         for button in getattr(row, 'buttons', None) or []:
-            label = getattr(button, 'text', '')
+            label = rich_text(button)
             # Older telethon layouts keep the url on the button itself; newer
             # ones keep it on button.type (e.g. InlineButtonTypeUrl).
             url = (getattr(button, 'url', None)
@@ -480,7 +507,9 @@ async def process_message(bot, m, empty_message_counter=0):
                 reply_to_msg_id=getattr(reply_to, 'reply_to_msg_id', None),
             )
 
-    if m.message:
+    if getattr(m, 'rich_message', None):
+        message_text = format_rich_message(m.rich_message)
+    elif m.message:
         message_text  = '\n'.join([message_text, m.message]).strip()
 
     buttons_line = format_buttons(getattr(m, 'reply_markup', None))

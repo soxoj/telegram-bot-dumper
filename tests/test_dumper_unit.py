@@ -913,3 +913,27 @@ async def test_process_message_without_buttons_is_untouched(monkeypatch, capsys)
     out = capsys.readouterr().out
     assert "Buttons:" not in out
     assert "[5][42][2026-04-01] Choose:" in out
+
+
+@pytest.mark.asyncio
+async def test_rich_message_history(monkeypatch, capsys):
+    from telethon.tl import types as t
+
+    monkeypatch.setattr(dumper, "all_users", {"42": object()})
+    m = _message(5, PeerUser(user_id=42), PeerUser(user_id=42), text="")
+    m.rich_message = t.RichMessage(blocks=[
+        t.PageBlockParagraph(t.TextConcat([
+            t.TextBold(t.TextPlain("Read ")),
+            t.TextUrl(t.TextPlain("more"), "https://example.org", 0),
+        ])),
+        t.PageBlockButtonRow([t.PageButton(
+            t.TextPlain("Go"), t.InlineButtonTypeUrl("https://example.org/go")
+        )]),
+        t.PageBlockDivider(),
+    ], photos=[], documents=[])
+    await dumper.process_message(FakeBot(), m)
+    assert capsys.readouterr().out.splitlines() == [
+        "[5][42][2026-04-01] Read more (https://example.org)",
+        "Buttons: [Go → https://example.org/go]",
+        "[PageBlockDivider]",
+    ]

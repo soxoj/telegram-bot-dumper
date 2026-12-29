@@ -47,6 +47,14 @@ Media inside a message is written as a reference into the same line, e.g.
 ``media/`` directory beside the history file. With ``--no-media`` the reference
 is kept but marked ``(skipped)`` and nothing is downloaded.
 
+Rich messages
+~~~~~~~~~~~~~
+
+Rich posts appear as plain text, one block per line. Links retain their
+destination as label (url) and button rows use the keyboard format below.
+Blocks without readable text show their Telegram type in square brackets.
+Embedded rich-post media is outside the text export.
+
 Bot keyboards
 ~~~~~~~~~~~~~
 
