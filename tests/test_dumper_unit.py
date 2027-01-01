@@ -1,6 +1,7 @@
 """Unit tests for new logic added to dumper.py."""
 import csv
 import json
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -17,6 +18,7 @@ from telethon.tl.types import (
     MessageEmpty, MessageMediaPhoto, MessageMediaGeo, MessageMediaContact,
     MessageMediaPoll, MessageMediaVenue, MessageMediaDice, MessageMediaGame,
     MessageMediaInvoice, MessageMediaGeoLive, MessageMediaWebPage,
+    Channel, ChatPhoto, User, UserProfilePhoto,
 )
 
 
@@ -177,6 +179,25 @@ def test_save_user_info_default_writes_json_dir(tmp_path):
     assert (tmp_path / "42").is_dir()
     assert (tmp_path / "42" / "42.json").exists()
     assert not (tmp_path / "users.csv").exists()
+
+
+def test_save_user_info_photo_with_thumbnail(tmp_path):
+    photo = UserProfilePhoto(photo_id=1, dc_id=2, stripped_thumb=b"ab")
+    dumper.save_user_info(User(id=7, first_name="Ada", photo=photo))
+    saved = json.loads((tmp_path / "7" / "7.json").read_text())
+    assert saved["first_name"] == "Ada"
+    assert saved["photo"]["photo_id"] == 1
+
+
+@pytest.mark.asyncio
+async def test_discover_chat_photo_with_thumbnail(tmp_path):
+    bot = FakeBot()
+    photo = ChatPhoto(photo_id=1, dc_id=2, stripped_thumb=b"ab")
+    bot.entity = Channel(id=8, title="News", photo=photo, date=datetime(2026, 4, 1))
+    await dumper.discover_chat(bot, PeerChannel(8), 8)
+    saved = json.loads((tmp_path / "8" / "8.json").read_text())
+    assert saved["title"] == "News"
+    assert saved["photo"]["photo_id"] == 1
 
 
 # ---------- save_user_photos NO_PHOTOS ----------
